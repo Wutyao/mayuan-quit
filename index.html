@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1d2a36">
+  <meta name="description" content="马克思主义基本原理选择题练习：398 道单选与多选，35 个知识点，支持错题本、答案解析与离线使用。">
+  <title>马原刷题室 · 398 道选择题</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <button class="brand" id="brandHome" type="button" aria-label="回到首页">
+        <span class="brand-seal" aria-hidden="true">原</span>
+        <span class="brand-name">
+          <strong>马原刷题室</strong>
+          <small>马克思主义基本原理 · 选择题练习</small>
+        </span>
+      </button>
+      <nav class="topnav" id="navRoot" aria-label="主导航"></nav>
+    </div>
+  </header>
+
+  <main class="page" id="main" tabindex="-1">
+    <div class="loading-screen"><div><strong>正在展开题卷</strong><span>398 道题，35 个知识点</span></div></div>
+  </main>
+
+  <footer class="app-footer" id="footer">仅收录马克思主义基本原理选择题<span>·</span>作答记录保存在本机浏览器</footer>
+
+  <div class="dock" id="dock" hidden></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <dialog class="kp-dialog" id="kpDialog" aria-labelledby="kpDialogTitle">
+    <div class="kp-dialog-inner" id="kpDialogBody"></div>
+  </dialog>
+
+  <input type="file" id="importFile" accept=".json,application/json" hidden>
+  <noscript><div style="padding:28px;text-align:center">本练习需要启用 JavaScript。</div></noscript>
+
+  <script src="./data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
