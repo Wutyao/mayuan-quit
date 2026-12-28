@@ -9,6 +9,13 @@
   const toastEl = document.getElementById('toast');
   const dialog = document.getElementById('kpDialog');
   const dialogBody = document.getElementById('kpDialogBody');
+  const gamepadStrip = document.getElementById('gamepadStrip');
+  const gamepadStripMap = document.getElementById('gamepadStripMap');
+  const gamepadConfigButton = document.getElementById('gamepadConfigButton');
+  const gamepadIntroDialog = document.getElementById('gamepadIntro');
+  const gamepadIntroBody = document.getElementById('gamepadIntroBody');
+  const gamepadSettingsDialog = document.getElementById('gamepadSettings');
+  const gamepadSettingsBody = document.getElementById('gamepadSettingsBody');
   const importFile = document.getElementById('importFile');
   const footer = document.getElementById('footer');
   const STORAGE_KEY = 'marx-quiz-v1';
@@ -1144,6 +1151,268 @@
     else dialog.removeAttribute('open');
   }
 
+  // ---------- gamepad easter egg ----------
+  // Kept apart from the study record: clearing records should not erase a
+  // controller layout, and the "seen once" greeting belongs to this browser.
+  const GP_STORAGE_KEY = 'marx-quiz-gamepad-v1';
+  const GP_OPTION_KEYS = ['A', 'B', 'C', 'D'];
+  const GP_BUTTON_NAMES = ['X', 'Y', 'A', 'B'];
+  const GP_DEFAULT_MAP = Object.freeze({ A: 'X', B: 'Y', C: 'A', D: 'B' });
+  const GP_BUTTON_INDEX = Object.freeze({ A: 0, B: 1, X: 2, Y: 3, LB: 4, RT: 7 });
+
+  function validGamepadMap(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const map = {};
+    for (const option of GP_OPTION_KEYS) {
+      const button = raw[option];
+      if (!GP_BUTTON_NAMES.includes(button)) return null;
+      map[option] = button;
+    }
+    return new Set(Object.values(map)).size === GP_OPTION_KEYS.length ? map : null;
+  }
+  function loadGamepadPrefs() {
+    let raw = null;
+    try { raw = JSON.parse(localStorage.getItem(GP_STORAGE_KEY) || 'null'); } catch (e) {}
+    return {
+      map: validGamepadMap(raw && raw.map) || { ...GP_DEFAULT_MAP },
+      seenIntro: !!(raw && raw.seenIntro)
+    };
+  }
+  function saveGamepadPrefs() {
+    try {
+      localStorage.setItem(GP_STORAGE_KEY, JSON.stringify({ map: gamepad.map, seenIntro: gamepad.seenIntro }));
+    } catch (e) {}
+  }
+  const gamepadPrefs = loadGamepadPrefs();
+  const gamepad = {
+    map: gamepadPrefs.map,
+    seenIntro: gamepadPrefs.seenIntro,
+    detected: false,
+    introOpen: false,
+    settingsOpen: false,
+    draftMap: null,
+    prev: new Map(),
+    introTimer: null,
+    resumeAuto: false
+  };
+
+  function gamepadMapText() {
+    return GP_OPTION_KEYS.map(option => gamepad.map[option] + ' → ' + option).join(' · ');
+  }
+  function gamepadMapHTML() {
+    return '<div class="gp-map-line">' + GP_OPTION_KEYS.map(option =>
+      '<span class="gp-pair"><kbd class="gp-key">' + gamepad.map[option] + '</kbd><i>→</i><b>' + option + '</b></span>'
+    ).join('') + '</div>';
+  }
+  function updateGamepadStrip() {
+    gamepadStrip.hidden = !gamepad.detected;
+    if (gamepad.detected) gamepadStripMap.textContent = gamepadMapText();
+  }
+  function pauseAutoForGamepad() {
+    gamepad.resumeAuto = !!(ui.view === 'quiz' && state.session && state.session.current &&
+      state.session.current.submitted && state.session.current.correct);
+    if (gamepad.resumeAuto) clearAutoTimer();
+  }
+  function resumeGamepadAuto() {
+    if (!gamepad.resumeAuto) return;
+    gamepad.resumeAuto = false;
+    if (ui.view === 'quiz' && state.session && state.session.current && state.session.current.submitted && state.session.current.correct) {
+      scheduleAutoNext();
+    }
+  }
+  function showGamepadIntro() {
+    if (gamepad.introOpen) return;
+    if (dialog.open) closeKpDialog();
+    gamepad.introOpen = true;
+    pauseAutoForGamepad();
+    gamepadIntroBody.innerHTML = '<div class="gamepad-intro-inner">' +
+      '<p class="gamepad-dialog-kicker">GAMEPAD EASTER EGG</p>' +
+      '<h3 id="gamepadIntroTitle">手柄彩蛋已触发</h3>' +
+      '<p class="gamepad-intro-lead">已检测到手柄输入。这一次只亮个相，不会作答。</p>' +
+      '<div class="gamepad-intro-map">' + gamepadMapHTML() + '</div>' +
+      '<div class="gamepad-intro-keys"><span><b>RT</b> 确认答案 / 下一题</span><span><b>LB</b> 调整键位</span></div>' +
+      '<div class="gamepad-intro-foot"><span>3 秒后自动收起</span><button class="gamepad-intro-skip" id="gamepadIntroSkip" type="button"><span class="gp-key">A</span> 跳过</button></div>' +
+      '<div class="gp-countdown" aria-hidden="true"><i></i></div>' +
+    '</div>';
+    if (typeof gamepadIntroDialog.showModal === 'function') {
+      if (!gamepadIntroDialog.open) gamepadIntroDialog.showModal();
+    } else gamepadIntroDialog.setAttribute('open', '');
+    updateGamepadStrip();
+    clearTimeout(gamepad.introTimer);
+    gamepad.introTimer = setTimeout(closeGamepadIntro, 3000);
+  }
+  function cleanupGamepadIntro() {
+    if (!gamepad.introOpen) return;
+    gamepad.introOpen = false;
+    clearTimeout(gamepad.introTimer);
+    gamepad.introTimer = null;
+    updateGamepadStrip();
+    resumeGamepadAuto();
+  }
+  function closeGamepadIntro() {
+    if (gamepadIntroDialog.open) {
+      if (typeof gamepadIntroDialog.close === 'function') gamepadIntroDialog.close();
+      else { gamepadIntroDialog.removeAttribute('open'); cleanupGamepadIntro(); }
+    } else cleanupGamepadIntro();
+  }
+  function syncGamepadSettingsControls() {
+    gamepadSettingsBody.querySelectorAll('select[data-gp-option]').forEach(select => {
+      select.value = gamepad.draftMap[select.dataset.gpOption];
+    });
+  }
+  function changeGamepadDraft(option, button) {
+    if (!gamepad.draftMap || !GP_OPTION_KEYS.includes(option) || !GP_BUTTON_NAMES.includes(button)) return;
+    const previous = gamepad.draftMap[option];
+    if (previous === button) return;
+    const owner = GP_OPTION_KEYS.find(key => key !== option && gamepad.draftMap[key] === button);
+    gamepad.draftMap[option] = button;
+    if (owner) gamepad.draftMap[owner] = previous;
+    syncGamepadSettingsControls();
+  }
+  function renderGamepadSettings() {
+    const rows = GP_OPTION_KEYS.map(option => {
+      const options = GP_BUTTON_NAMES.map(button =>
+        '<option value="' + button + '"' + (gamepad.draftMap[option] === button ? ' selected' : '') + '>' + button + ' 键</option>'
+      ).join('');
+      return '<label class="gp-setting-row"><span class="gp-setting-option"><b>' + option + '</b>选项 ' + option + '</span>' +
+        '<select data-gp-option="' + option + '" aria-label="选项 ' + option + ' 对应的手柄按键">' + options + '</select></label>';
+    }).join('');
+    gamepadSettingsBody.innerHTML = '<div class="gamepad-settings-inner">' +
+      '<div class="gamepad-settings-head"><div><p class="gamepad-dialog-kicker">HANDHELD KEYMAP</p><h3 id="gamepadSettingsTitle">手柄键位</h3></div>' +
+      '<button class="btn btn-quiet btn-sm gamepad-dialog-close" id="gamepadCancelButton" type="button">取消</button></div>' +
+      '<p class="gamepad-settings-lead">把四个选项放到顺手的手柄按键上。重复的键位会自动对调，四个选项始终各用一键。</p>' +
+      '<div class="gamepad-settings-grid">' + rows + '</div>' +
+      '<p class="gamepad-settings-note">答题时随时可改：按 <b>LB</b> 打开键位，再次按 <b>LB</b> 保存并返回；按 <b>RT</b> 确认答案或进入下一题。</p>' +
+      '<div class="gamepad-settings-actions"><button class="btn btn-paper btn-sm" id="gamepadResetButton" type="button">恢复默认</button>' +
+      '<button class="btn btn-ink" id="gamepadSaveButton" type="button">保存并返回</button>' +
+      '<span class="gp-save-hint">也可以再按一次 LB 保存</span></div>' +
+    '</div>';
+  }
+  function openGamepadSettings() {
+    if (gamepad.introOpen || gamepad.settingsOpen) return;
+    if (dialog.open) closeKpDialog();
+    pauseAutoForGamepad();
+    gamepad.settingsOpen = true;
+    gamepad.draftMap = { ...gamepad.map };
+    renderGamepadSettings();
+    if (typeof gamepadSettingsDialog.showModal === 'function') {
+      if (!gamepadSettingsDialog.open) gamepadSettingsDialog.showModal();
+    } else gamepadSettingsDialog.setAttribute('open', '');
+  }
+  function finishGamepadSettings(save) {
+    if (!gamepad.settingsOpen) return;
+    if (save) {
+      const next = validGamepadMap(gamepad.draftMap) || { ...GP_DEFAULT_MAP };
+      gamepad.map = next;
+      saveGamepadPrefs();
+    }
+    gamepad.settingsOpen = false;
+    gamepad.draftMap = null;
+    if (gamepadSettingsDialog.open) {
+      if (typeof gamepadSettingsDialog.close === 'function') gamepadSettingsDialog.close();
+      else gamepadSettingsDialog.removeAttribute('open');
+    }
+    updateGamepadStrip();
+    if (save) toast('手柄键位已保存');
+    resumeGamepadAuto();
+  }
+
+  gamepadIntroBody.addEventListener('click', event => {
+    if (event.target.closest('#gamepadIntroSkip')) closeGamepadIntro();
+  });
+  gamepadIntroDialog.addEventListener('click', event => {
+    if (event.target === gamepadIntroDialog) closeGamepadIntro();
+  });
+  gamepadIntroDialog.addEventListener('close', cleanupGamepadIntro);
+  gamepadSettingsBody.addEventListener('change', event => {
+    const select = event.target.closest('select[data-gp-option]');
+    if (select) changeGamepadDraft(select.dataset.gpOption, select.value);
+  });
+  gamepadSettingsBody.addEventListener('click', event => {
+    if (event.target.closest('#gamepadResetButton')) {
+      gamepad.draftMap = { ...GP_DEFAULT_MAP };
+      syncGamepadSettingsControls();
+      return;
+    }
+    if (event.target.closest('#gamepadCancelButton')) { finishGamepadSettings(false); return; }
+    if (event.target.closest('#gamepadSaveButton')) finishGamepadSettings(true);
+  });
+  gamepadSettingsDialog.addEventListener('click', event => {
+    if (event.target === gamepadSettingsDialog) finishGamepadSettings(false);
+  });
+  gamepadSettingsDialog.addEventListener('close', () => {
+    if (!gamepad.settingsOpen) return;
+    gamepad.settingsOpen = false;
+    gamepad.draftMap = null;
+    updateGamepadStrip();
+    resumeGamepadAuto();
+  });
+  gamepadConfigButton.addEventListener('click', openGamepadSettings);
+
+  function gamepadButtonStates(pad) {
+    const buttons = pad && pad.buttons ? pad.buttons : [];
+    const states = [];
+    for (let i = 0; i < buttons.length; i++) {
+      const button = buttons[i];
+      states[i] = !!(button && (button.pressed || Number(button.value) >= 0.5));
+    }
+    return states;
+  }
+  function pollGamepad() {
+    let pads = [];
+    try {
+      if (navigator.getGamepads) pads = Array.from(navigator.getGamepads()).filter(Boolean);
+    } catch (e) { pads = []; }
+    if (!pads.length) {
+      gamepad.prev.clear();
+      if (gamepad.detected) { gamepad.detected = false; updateGamepadStrip(); }
+      return;
+    }
+    for (const pad of pads) {
+      const states = gamepadButtonStates(pad);
+      const previous = gamepad.prev.get(pad.index) || [];
+      gamepad.prev.set(pad.index, states);
+      const freshly = index => !!states[index] && !previous[index];
+      const anyNew = states.some((down, index) => down && !previous[index]);
+      if (!anyNew) continue;
+
+      // The first button press only unveils the controller layout. It is
+      // consumed before it can choose an option, submit, or open a dialog.
+      if (gamepad.introOpen) {
+        if (freshly(GP_BUTTON_INDEX.A)) closeGamepadIntro();
+        continue;
+      }
+      if (!gamepad.detected) { gamepad.detected = true; updateGamepadStrip(); }
+      if (!gamepad.seenIntro) {
+        gamepad.seenIntro = true;
+        saveGamepadPrefs();
+        showGamepadIntro();
+        continue;
+      }
+      if (gamepad.settingsOpen) {
+        if (freshly(GP_BUTTON_INDEX.LB)) finishGamepadSettings(true);
+        continue;
+      }
+      if (freshly(GP_BUTTON_INDEX.LB)) { openGamepadSettings(); continue; }
+      if (dialog.open) continue;
+      if (ui.view === 'quiz' && state.session && state.session.current) {
+        let pickedByPad = false;
+        for (const option of GP_OPTION_KEYS) {
+          if (freshly(GP_BUTTON_INDEX[gamepad.map[option]])) {
+            if (!state.session.current.submitted) chooseOption(option);
+            pickedByPad = true;
+            break;
+          }
+        }
+        if (pickedByPad) continue;
+        if (freshly(GP_BUTTON_INDEX.RT)) {
+          if (state.session.current.submitted) nextQuestion();
+          else submitAnswer();
+        }
+      }
+    }
+  }
+
   // ---------- data import / export ----------
   function exportData() {
     const payload = {
@@ -1445,7 +1714,7 @@
 
   document.addEventListener('keydown', (event) => {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (dialog.open) return;
+    if (dialog.open || gamepadIntroDialog.open || gamepadSettingsDialog.open) return;
     if (ui.view !== 'quiz' || !state.session) return;
     const active = document.activeElement;
     const key = event.key.toUpperCase();
@@ -1465,9 +1734,11 @@
   });
 
   document.addEventListener('visibilitychange', () => {
-    // nothing to do: state is already saved as the learner works
+    // A background tab can resume with buttons still held; treat them as new presses.
+    gamepad.prev.clear();
   });
 
+  window.addEventListener('blur', () => { gamepad.prev.clear(); });
   window.addEventListener('beforeunload', () => { /* guidance: every accepted answer/time is saved continuously */ });
 
   // Register the service worker only on http(s); file:// has no worker support.
@@ -1480,4 +1751,6 @@
   // initial render
   ui.animateView = true;
   render();
+  updateGamepadStrip();
+  setInterval(pollGamepad, 20);
 })();

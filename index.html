@@ -25,6 +25,13 @@
     </div>
   </header>
 
+  <div class="gamepad-strip" id="gamepadStrip" role="status" hidden>
+    <span class="gamepad-strip-dot" aria-hidden="true"></span>
+    <span class="gamepad-strip-title">手柄彩蛋已解锁</span>
+    <span class="gamepad-strip-map" id="gamepadStripMap"></span>
+    <button class="gamepad-strip-btn" id="gamepadConfigButton" type="button"><span>LB</span> 改键</button>
+  </div>
+
   <main class="page" id="main" tabindex="-1">
     <div class="loading-screen"><div><strong>正在展开题卷</strong><span>398 道题，35 个知识点</span></div></div>
   </main>
@@ -36,6 +43,14 @@
 
   <dialog class="kp-dialog" id="kpDialog" aria-labelledby="kpDialogTitle">
     <div class="kp-dialog-inner" id="kpDialogBody"></div>
+  </dialog>
+
+  <dialog class="gamepad-dialog gamepad-intro-dialog" id="gamepadIntro" aria-labelledby="gamepadIntroTitle">
+    <div class="gamepad-dialog-inner" id="gamepadIntroBody"></div>
+  </dialog>
+
+  <dialog class="gamepad-dialog gamepad-settings-dialog" id="gamepadSettings" aria-labelledby="gamepadSettingsTitle">
+    <div class="gamepad-dialog-inner" id="gamepadSettingsBody"></div>
   </dialog>
 
   <input type="file" id="importFile" accept=".json,application/json" hidden>
