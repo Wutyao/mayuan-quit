@@ -1,5 +1,5 @@
 /* Offline cache for 马原刷题室. Bump the cache name when app files change. */
-const CACHE = 'marx-quiz-v2.1.0';
+const CACHE = 'marx-quiz-v2.1.1';
 const CORE = [
   './',
   './index.html',

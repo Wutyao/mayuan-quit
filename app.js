@@ -98,6 +98,25 @@
     const kp = sc.kps && sc.kps.length ? '已选 ' + sc.kps.length + ' 个知识点' : '全部知识点';
     return modeLabel(sc.mode || 'all') + ' · ' + kp;
   }
+  const QUICK_SCOPE_RE = /^(all|single|multi):?(?:k[0-9]{2}(?:,k[0-9]{2})*)?$/;
+  function scopeKeyOf(scope) {
+    const sc = scope || { mode: 'all', kps: [] };
+    return (sc.mode || 'all') + ':' + (Array.isArray(sc.kps) ? sc.kps.slice().sort().join(',') : '');
+  }
+  function idsForScopeKey(key) {
+    const m = QUICK_SCOPE_RE.exec(String(key || ''));
+    if (!m) return [];
+    const kps = m[2] ? m[2].split(',').filter(Boolean) : [];
+    return scopeQuestions({ mode: m[1], kps }).map(q => q.id);
+  }
+  function quickCoverage(key) {
+    const ids = idsForScopeKey(key);
+    const allowed = new Set(ids);
+    const seen = new Set(Array.isArray(state.quickSeen && state.quickSeen[key]) ? state.quickSeen[key] : []);
+    let count = 0;
+    for (const id of ids) if (seen.has(id) && allowed.has(id)) count += 1;
+    return { total: ids.length, seen: count, remaining: ids.length - count };
+  }
 
   function defaultState() {
     return {
@@ -107,6 +126,7 @@
       history: [],
       rounds: [],
       cursors: {},
+      quickSeen: {},
       session: null,
       legacy: null,
       migration: null,
@@ -192,6 +212,7 @@
     const mode = raw.mode === 'cycle' ? 'cycle' : 'quick';
     const scopeMode = raw.scope && ['all', 'single', 'multi'].includes(raw.scope.mode) ? raw.scope.mode : 'all';
     const scopeKps = raw.scope && Array.isArray(raw.scope.kps) ? [...new Set(raw.scope.kps.filter(id => KP_IDS.has(id)))] : [];
+    const coverageKey = typeof raw.coverageKey === 'string' && QUICK_SCOPE_RE.test(raw.coverageKey) ? raw.coverageKey : null;
     return {
       id: String(raw.id || ('session-' + (raw.startedAt || now()))),
       queue,
@@ -204,7 +225,8 @@
       round: mode === 'cycle' ? Math.max(1, Number(raw.round) || 1) : 0,
       scope: { mode: scopeMode, kps: scopeKps },
       optionOrders,
-      shuffleOptions: !!raw.shuffleOptions
+      shuffleOptions: !!raw.shuffleOptions,
+      coverageKey: mode === 'quick' ? coverageKey : null
     };
   }
 
@@ -266,10 +288,24 @@
     if (raw.cursors && typeof raw.cursors === 'object' && !Array.isArray(raw.cursors)) {
       for (const [key, value] of Object.entries(raw.cursors)) {
         const n = Number(value);
-        if (/^(all|single|multi):?(?:k[0-9]{2}(?:,k[0-9]{2})*)?$/.test(key) && Number.isFinite(n) && n >= 0) {
+        if (QUICK_SCOPE_RE.test(key) && Number.isFinite(n) && n >= 0) {
           base.cursors[key] = Math.floor(n);
         }
       }
+    }
+    base.quickSeen = {};
+    if (raw.quickSeen && typeof raw.quickSeen === 'object' && !Array.isArray(raw.quickSeen)) {
+      for (const [key, value] of Object.entries(raw.quickSeen)) {
+        if (!QUICK_SCOPE_RE.test(key) || !Array.isArray(value)) continue;
+        const allowed = new Set(idsForScopeKey(key));
+        base.quickSeen[key] = [...new Set(value.filter(id => allowed.has(id)))];
+      }
+    }
+    // v2.1.x 及更早版本只保存了有序自由练习的游标。旧游标指向的题目
+    // 视为本轮已覆盖，迁移后下一组从游标之后继续，不再绕回已刷过的题。
+    for (const [key, n] of Object.entries(base.cursors)) {
+      if (Object.prototype.hasOwnProperty.call(base.quickSeen, key) || n <= 0) continue;
+      base.quickSeen[key] = idsForScopeKey(key).slice(0, n);
     }
     if (raw.legacy && typeof raw.legacy === 'object') base.legacy = raw.legacy;
     if (raw.migration && typeof raw.migration === 'object') {
@@ -460,15 +496,44 @@
         '<button class="dock-btn" type="button" data-action="resume-session">' + icon('play') + '继续本轮</button>';
       return;
     }
+    if (state.session) {
+      const st = activeSessionSummary(state.session);
+      const cov = state.session.coverageKey ? quickCoverage(state.session.coverageKey) : null;
+      const info = cov ? '自由练习 · 本轮已覆盖 ' + cov.seen + ' / ' + cov.total : state.session.label;
+      dock.innerHTML =
+        '<div class="dock-info"><small>' + esc(info) + '</small><strong><em>' + st.answered + '</em> / ' + state.session.queue.length + ' 题</strong></div>' +
+        '<button class="dock-btn" type="button" data-action="resume-session">' + icon('play') + '继续本组</button>';
+      return;
+    }
     const ps = state.settings;
     const pool = filteredQuestions().length;
     const selected = ps.selectedKps.length;
     const scope = selected ? '已选 ' + selected + ' 个知识点' : '全部知识点';
     const cycle = ps.practiceMode === 'cycle';
     const count = cycle ? pool : Math.min(pool, ps.count);
+    const cov = cycle ? null : quickCoverage(scopeKeyOf({ mode: ps.mode, kps: ps.selectedKps }));
+    let small = scope + ' · ' + modeLabel(ps.mode) + ' · ';
+    let strong = '';
+    let button = '开始练习';
+    if (cycle) {
+      small += '整轮循环';
+      strong = '<em>' + count + '</em> 题 / 本轮';
+      button = '开始整轮';
+    } else if (!cov.seen) {
+      small += '每组 ' + count + ' 题';
+      strong = '<em>' + count + '</em> 题待练';
+    } else if (!cov.remaining) {
+      small += '本轮已全部覆盖';
+      strong = '<em>' + count + '</em> 题 · 新一轮';
+      button = '开始新一轮';
+    } else {
+      small += '本轮已覆盖 ' + cov.seen + ' / ' + cov.total;
+      strong = '<em>' + Math.min(count, cov.remaining) + '</em> 题待练';
+      button = '继续下一组';
+    }
     dock.innerHTML =
-      '<div class="dock-info"><small>' + scope + ' · ' + modeLabel(ps.mode) + ' · ' + (cycle ? '整轮循环' : '每组 ' + count + ' 题') + '</small><strong><em>' + count + '</em> 题' + (cycle ? ' / 本轮' : '待练') + '</strong></div>' +
-      '<button class="dock-btn" type="button" data-action="start-home"' + (count ? '' : ' disabled') + '>' + icon('play') + (cycle ? '开始整轮' : '开始练习') + '</button>';
+      '<div class="dock-info"><small>' + esc(small) + '</small><strong>' + strong + '</strong></div>' +
+      '<button class="dock-btn" type="button" data-action="start-home"' + (count ? '' : ' disabled') + '>' + icon('play') + button + '</button>';
   }
 
   function render(opts) {
@@ -555,6 +620,7 @@
     const pool = filteredQuestions().length;
     const cycle = s.practiceMode === 'cycle';
     const effectiveCount = Math.min(pool, s.count);
+    const quickCov = cycle ? null : quickCoverage(scopeKeyOf({ mode: s.mode, kps: s.selectedKps }));
     const countPresets = [10, 20, 30, 50];
     html += '<section class="section-block" aria-labelledby="settingsTitle">' +
       '<div class="section-head"><div><p class="section-kicker">STUDY SETUP</p><h2 class="section-title" id="settingsTitle">练习设置</h2></div></div>' +
@@ -565,19 +631,19 @@
             '<button class="seg-btn ' + (s.mode === 'single' ? 'is-active' : '') + '" type="button" data-action="set-mode" data-mode="single" aria-pressed="' + (s.mode === 'single') + '">单项选择<small>' + DATA.meta.single + '</small></button>' +
             '<button class="seg-btn ' + (s.mode === 'multi' ? 'is-active' : '') + '" type="button" data-action="set-mode" data-mode="multi" aria-pressed="' + (s.mode === 'multi') + '">多项选择<small>' + DATA.meta.multi + '</small></button>' +
           '</div></div>' +
-        '<div class="setting-row"><div class="setting-label"><strong>练习模式</strong><small>' + (cycle ? '不删并题，每轮覆盖范围内全部题目，逐轮留成绩' : '每组按你设定的题数抽题，适合快速过一遍') + '</small></div>' +
+        '<div class="setting-row"><div class="setting-label"><strong>练习模式</strong><small>' + (cycle ? '不删并题，每轮覆盖范围内全部题目，逐轮留成绩' : '按组连续刷，当前范围全部覆盖前不重复；覆盖完自动开始新一轮') + '</small></div>' +
           '<div class="segmented" role="group" aria-label="练习模式">' +
             '<button class="seg-btn ' + (!cycle ? 'is-active' : '') + '" type="button" data-action="set-practice-mode" data-value="quick" aria-pressed="' + (!cycle) + '">自由练习</button>' +
             '<button class="seg-btn ' + (cycle ? 'is-active' : '') + '" type="button" data-action="set-practice-mode" data-value="cycle" aria-pressed="' + (cycle) + '">整轮循环</button>' +
           '</div></div>' +
         (cycle ? '' :
-        '<div class="setting-row"><div class="setting-label"><strong>每组题数</strong><small>最少 1 题，最多 ' + pool + ' 题；可按当前题型和知识点自定义</small></div>' +
+        '<div class="setting-row"><div class="setting-label"><strong>每组题数</strong><small>最少 1 题，最多 ' + pool + ' 题；剩余题数不足时，本组按剩余题量收尾</small></div>' +
           '<div class="count-control"><div class="segmented" role="group" aria-label="每组题数快捷选项">' +
             countPresets.map(v => '<button class="seg-btn ' + (effectiveCount === v ? 'is-active' : '') + '" type="button" data-action="set-count" data-count="' + v + '" aria-pressed="' + (effectiveCount === v) + '"' + (v > pool ? ' disabled' : '') + '>' + v + '</button>').join('') +
           '</div>' +
           '<label class="count-custom"><span>自定义</span><input type="number" inputmode="numeric" min="1" max="' + Math.max(1, pool) + '" step="1" value="' + effectiveCount + '" data-count-input aria-label="自定义每组题数"><span>题</span></label>' +
           '</div></div>') +
-      '<div class="setting-row"><div class="setting-label"><strong>出题顺序</strong><small>顺序练习接着上一组往后抽；随机模式适合二轮混练</small></div>' +
+      '<div class="setting-row"><div class="setting-label"><strong>出题顺序</strong><small>顺序或随机，都只从本轮尚未作答的题目中抽题</small></div>' +
           '<div class="segmented" role="group" aria-label="出题顺序">' +
             '<button class="seg-btn ' + (s.order === 'ordered' ? 'is-active' : '') + '" type="button" data-action="set-order" data-order="ordered" aria-pressed="' + (s.order === 'ordered') + '">顺序练习</button>' +
             '<button class="seg-btn ' + (s.order === 'random' ? 'is-active' : '') + '" type="button" data-action="set-order" data-order="random" aria-pressed="' + (s.order === 'random') + '">随机打乱</button>' +
@@ -588,7 +654,7 @@
             '<button class="seg-btn ' + (s.shuffleOptions ? 'is-active' : '') + '" type="button" data-action="set-shuffle-options" data-value="1" aria-pressed="' + (s.shuffleOptions) + '">每次随机排列</button>' +
           '</div></div>' +
         '<div class="settings-foot">' +
-          '<div class="selected-hint"><span class="dot"></span><span id="selectionHint">' + (s.selectedKps.length ? '已选 ' + s.selectedKps.length + ' 个知识点' : '未选择知识点，默认练习全部 35 个知识点') + (cycle ? ' · 每轮包含范围内全部 ' + pool + ' 题' : ' · 每组 ' + effectiveCount + ' 题') + '</span></div>' +
+          '<div class="selected-hint"><span class="dot"></span><span id="selectionHint">' + (s.selectedKps.length ? '已选 ' + s.selectedKps.length + ' 个知识点' : '未选择知识点，默认练习全部 35 个知识点') + (cycle ? ' · 每轮包含范围内全部 ' + pool + ' 题' : ' · 每组 ' + effectiveCount + ' 题 · 本轮已覆盖 ' + quickCov.seen + ' / ' + quickCov.total) + '</span></div>' +
           '<div class="quick-links">' +
             (wrongCount() ? '<button class="btn btn-quiet" type="button" data-action="start-wrong">只练错题 ' + wrongCount() + ' 道 ' + icon('arrow') + '</button>' : '') +
             '<button class="btn btn-quiet" type="button" data-action="go-wrong">打开错题本 ' + icon('arrow') + '</button>' +
@@ -805,6 +871,11 @@
       answerShown: shownLabels(q, q.answer, order).join('')
     });
     recordOutcome(q, picked, correct, shownLabels(q, picked, order).join(''), shownLabels(q, q.answer, order).join(''), order);
+    if (s.coverageKey) {
+      const seen = Array.isArray(state.quickSeen[s.coverageKey]) ? state.quickSeen[s.coverageKey] : [];
+      if (!seen.includes(q.id)) seen.push(q.id);
+      state.quickSeen[s.coverageKey] = seen;
+    }
     save();
     ui.animateQuestion = false;
     ui.animateView = false;
@@ -852,6 +923,7 @@
       id: s.id, label: s.label, total, correct, wrong: total - correct,
       accuracy, duration, startedAt: s.startedAt, endedAt, mode, round, scope,
       shuffleOptions: !!s.shuffleOptions,
+      coverageKey: s.coverageKey || null,
       optionOrders: Object.assign({}, s.optionOrders || {}),
       records: s.records.map(r => ({
         id: r.id, picked: r.picked.slice(), correct: r.correct,
@@ -919,7 +991,8 @@
       round,
       scope,
       optionOrders,
-      shuffleOptions: !!opts.shuffleOptions
+      shuffleOptions: !!opts.shuffleOptions,
+      coverageKey: mode === 'quick' && typeof opts.coverageKey === 'string' && QUICK_SCOPE_RE.test(opts.coverageKey) ? opts.coverageKey : null
     };
     save();
     ui.view = 'quiz';
@@ -945,21 +1018,21 @@
       });
     }
     const limit = Math.max(1, Math.min(qs.length, s.count));
-    const scopeKey = s.mode + ':' + s.selectedKps.slice().sort().join(',');
-    let ids = qs.map(q => q.id);
-    const previousCursor = state.cursors[scopeKey];
-    if (s.order === 'ordered') {
-      const start = (Number(previousCursor) || 0) % ids.length;
-      ids = ids.slice(start).concat(ids.slice(0, start));
-      state.cursors[scopeKey] = (start + limit) % ids.length;
-    }
+    const scopeKey = scopeKeyOf(scope);
+    const coverage = quickCoverage(scopeKey);
+    const poolIds = qs.map(q => q.id);
+    const seen = new Set(Array.isArray(state.quickSeen[scopeKey]) ? state.quickSeen[scopeKey] : []);
+    const freshRound = coverage.remaining === 0;
+    const ids = freshRound ? poolIds.slice() : poolIds.filter(id => !seen.has(id));
+    const take = Math.min(limit, ids.length);
     const started = beginSession(ids, {
-      label: modeLabel(s.mode) + ' · ' + selected + ' · 每组 ' + limit + ' 题',
-      random: s.order === 'random', limit, scope, shuffleOptions: s.shuffleOptions
+      label: modeLabel(s.mode) + ' · ' + selected + ' · ' + (take < limit ? '本轮收尾 ' + take + ' 题' : '每组 ' + limit + ' 题'),
+      random: s.order === 'random', limit: take, scope, shuffleOptions: s.shuffleOptions,
+      coverageKey: scopeKey
     });
-    if (!started) {
-      if (previousCursor === undefined) delete state.cursors[scopeKey];
-      else state.cursors[scopeKey] = previousCursor;
+    if (started && freshRound) {
+      state.quickSeen[scopeKey] = [];
+      save();
     }
     return started;
   }
@@ -989,9 +1062,14 @@
     if (!sm) return renderHome();
     const wrongRecords = sm.records.filter(r => !r.correct);
     const isCycle = sm.mode === 'cycle';
+    const quickCov = !isCycle && sm.coverageKey ? quickCoverage(sm.coverageKey) : null;
     const kicker = isCycle ? 'ROUND ' + sm.round + ' COMPLETE' : 'ROUND COMPLETE';
     const intro = isCycle
       ? '第 ' + sm.round + ' 轮已记入轮次记录。下一轮仍覆盖当前范围全部题目，之前的错题和逐题统计都会保留；把本轮漏掉的选项再对照一遍。'
+      : quickCov
+      ? (quickCov.remaining === 0
+        ? '当前范围的本轮已全部覆盖。下一组会进入新一轮，之前的错题和逐题统计仍会保留；把本轮漏掉的选项再对照一遍。'
+        : '当前范围本轮已覆盖 ' + quickCov.seen + ' / ' + quickCov.total + ' 道。下一组只抽尚未覆盖的题目，全部覆盖后才进入新一轮；把本轮漏掉的选项再对照一遍。')
       : '每道错题都已经自动记入错题本；把漏掉的选项再对照一遍，比只记答案更有用。';
     let html = '<div class="summary-wrap">' +
       '<section class="summary-hero"><div class="summary-copy"><p class="section-kicker">' + kicker + '</p><h2>' + (sm.accuracy >= 80 ? '本组走得很稳。' : '本组练完了，继续打磨。') + '</h2><p>' + esc(sm.label) + '。' + esc(intro) + '</p></div>' +
@@ -1017,7 +1095,7 @@
       html += '<div class="summary-section"><div class="empty-inline">本组全部答对。保持这个手感，再换一组或回到错题本巩固。</div></div>';
     }
     html += '<div class="summary-actions">' +
-      (isCycle ? '<button class="btn btn-red" type="button" data-action="next-round">' + icon('refresh') + '开始第 ' + (sm.round + 1) + ' 轮</button>' : '<button class="btn btn-red" type="button" data-action="next-quick">' + icon('refresh') + '再抽一组</button>') +
+      (isCycle ? '<button class="btn btn-red" type="button" data-action="next-round">' + icon('refresh') + '开始第 ' + (sm.round + 1) + ' 轮</button>' : '<button class="btn btn-red" type="button" data-action="next-quick">' + icon('refresh') + (quickCov && quickCov.remaining === 0 ? '开启新一轮' : '再抽一组') + '</button>') +
       (wrongRecords.length ? '<button class="btn btn-red" type="button" data-action="retry-summary-wrong">' + icon('refresh') + '重做本组错题</button>' : '') +
       '<button class="btn btn-ink" type="button" data-action="go-home">' + icon('book') + '返回练习首页</button>' +
       '<button class="btn btn-paper" type="button" data-action="go-wrong">' + icon('layers') + '查看错题本</button>' +
@@ -1419,7 +1497,7 @@
       app: 'marx-quiz', version: APP_VERSION, exportedAt: new Date().toISOString(),
       data: {
         wrong: state.wrong, stats: state.stats, history: state.history, rounds: state.rounds,
-        settings: state.settings, legacy: state.legacy, migration: state.migration
+        settings: state.settings, quickSeen: state.quickSeen, legacy: state.legacy, migration: state.migration
       }
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -1453,6 +1531,7 @@
       history: imported.history,
       rounds: imported.rounds,
       cursors: imported.cursors,
+      quickSeen: imported.quickSeen,
       settings: imported.settings,
       legacy: imported.legacy,
       migration: imported.migration,
