@@ -16,9 +16,17 @@
   const gamepadIntroBody = document.getElementById('gamepadIntroBody');
   const gamepadSettingsDialog = document.getElementById('gamepadSettings');
   const gamepadSettingsBody = document.getElementById('gamepadSettingsBody');
+  const fontDialog = document.getElementById('fontDialog');
+  const fontRange = document.getElementById('fontRange');
+  const fontValue = document.getElementById('fontValue');
+  const fontDialogClose = document.getElementById('fontDialogClose');
   const importFile = document.getElementById('importFile');
   const footer = document.getElementById('footer');
   const STORAGE_KEY = 'marx-quiz-v1';
+  const FONT_SCALE_KEY = 'marx-quiz-font-scale-v1';
+  const FONT_MIN = 50;
+  const FONT_MAX = 500;
+  const FONT_STEP = 5;
   const APP_VERSION = 2;
 
   if (!DATA || !Array.isArray(DATA.questions) || !DATA.questions.length) {
@@ -352,6 +360,50 @@
   }
 
   let state = loadState();
+  let fontScale = loadFontScale();
+
+  function clampFontScale(value) {
+    const n = Math.round(Number(value));
+    if (!Number.isFinite(n)) return 100;
+    return Math.max(FONT_MIN, Math.min(FONT_MAX, n));
+  }
+  function loadFontScale() {
+    try { return localStorage.getItem(FONT_SCALE_KEY) ? clampFontScale(localStorage.getItem(FONT_SCALE_KEY)) : 100; }
+    catch (err) { return 100; }
+  }
+  function syncFontDialog() {
+    if (!fontDialog || !fontRange || !fontValue) return;
+    fontRange.value = String(fontScale);
+    fontValue.textContent = fontScale + '%';
+    fontDialog.style.setProperty('--preview-scale', String(fontScale / 100));
+    fontDialog.querySelectorAll('[data-font-size]').forEach(btn => {
+      const active = Number(btn.dataset.fontSize) === fontScale;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    const trigger = document.querySelector('.font-btn');
+    if (trigger) {
+      trigger.title = '调整页面字号（当前 ' + fontScale + '%）';
+      trigger.setAttribute('aria-label', '调整页面字号，当前 ' + fontScale + '%');
+    }
+  }
+  function applyFontScale(value, persist) {
+    fontScale = clampFontScale(value);
+    const root = document.documentElement;
+    root.style.setProperty('--font-scale', String(fontScale / 100));
+    root.dataset.fontTier = fontScale >= 400 ? 'huge' : fontScale >= 180 ? 'xlarge' : 'normal';
+    syncFontDialog();
+    if (persist) {
+      try { localStorage.setItem(FONT_SCALE_KEY, String(fontScale)); } catch (err) { /* storage can be unavailable on file:// */ }
+    }
+  }
+  function openFontDialog() {
+    if (!fontDialog) return;
+    syncFontDialog();
+    if (!fontDialog.open) fontDialog.showModal();
+    fontRange.focus({ preventScroll: true });
+  }
+
   let storageWarned = false;
   function save() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
@@ -465,6 +517,7 @@
     ui.animateView = true;
     ui.animateQuestion = true;
     ui.focusAfter = null;
+    window.scrollTo(0, 0);
     render();
   }
 
@@ -476,10 +529,12 @@
       { view: 'wrong', label: '错题本', badge: wc },
       { view: 'stats', label: '记录' }
     ];
-    navRoot.innerHTML = items.map(it => {
+    const navHtml = items.map(it => {
       const badge = typeof it.badge === 'number' ? '<span class="nav-badge ' + (it.badge ? '' : 'is-zero') + '">' + it.badge + '</span>' : '';
       return '<button class="nav-btn ' + (active === it.view ? 'is-active' : '') + '" type="button" data-nav="' + it.view + '"' + (active === it.view ? ' aria-current="page"' : '') + '>' + it.label + badge + '</button>';
     }).join('');
+    navRoot.innerHTML = navHtml +
+      '<button class="nav-btn font-btn" type="button" data-action="open-font-dialog" aria-haspopup="dialog" aria-controls="fontDialog" aria-label="调整页面字号，当前 ' + fontScale + '%" title="调整页面字号（当前 ' + fontScale + '%）"><span class="font-btn-glyph" aria-hidden="true">Aa</span><span class="font-btn-label" aria-hidden="true">字号</span></button>';
   }
 
   function renderDock() {
@@ -1554,6 +1609,9 @@
   function handleAction(actionEl, event) {
     const action = actionEl.dataset.action;
     switch (action) {
+      case 'open-font-dialog':
+        openFontDialog();
+        break;
       case 'set-mode': {
         const mode = actionEl.dataset.mode;
         if (!['all', 'single', 'multi'].includes(mode)) return;
@@ -1791,9 +1849,23 @@
     if (event.target === dialog) closeKpDialog();
   });
 
+  if (fontDialog) {
+    fontDialogClose.addEventListener('click', () => fontDialog.close());
+    fontDialog.addEventListener('click', (event) => {
+      if (event.target === fontDialog) { fontDialog.close(); return; }
+      const btn = event.target.closest('button');
+      if (!btn || !fontDialog.contains(btn)) return;
+      if (btn.hasAttribute('data-font-close')) { fontDialog.close(); return; }
+      if (btn.hasAttribute('data-font-reset')) { applyFontScale(100, true); return; }
+      if (btn.dataset.fontSize) { applyFontScale(btn.dataset.fontSize, true); return; }
+      if (btn.dataset.fontStep) applyFontScale(fontScale + Number(btn.dataset.fontStep), true);
+    });
+    fontRange.addEventListener('input', () => applyFontScale(fontRange.value, true));
+  }
+
   document.addEventListener('keydown', (event) => {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (dialog.open || gamepadIntroDialog.open || gamepadSettingsDialog.open) return;
+    if (dialog.open || gamepadIntroDialog.open || gamepadSettingsDialog.open || (fontDialog && fontDialog.open)) return;
     if (ui.view !== 'quiz' || !state.session) return;
     const active = document.activeElement;
     const key = event.key.toUpperCase();
@@ -1828,6 +1900,7 @@
   }
 
   // initial render
+  applyFontScale(fontScale, false);
   ui.animateView = true;
   render();
   updateGamepadStrip();

@@ -53,6 +53,45 @@
     <div class="gamepad-dialog-inner" id="gamepadSettingsBody"></div>
   </dialog>
 
+  <dialog class="font-dialog" id="fontDialog" aria-labelledby="fontDialogTitle">
+    <div class="font-dialog-inner">
+      <div class="font-dialog-head">
+        <div>
+          <p class="font-dialog-kicker">READING SIZE</p>
+          <h2 id="fontDialogTitle">页面字号</h2>
+        </div>
+        <button class="icon-btn font-dialog-close" id="fontDialogClose" type="button" aria-label="关闭字号设置">
+          <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <p class="font-dialog-lead">拖动滑块或选择预设，题目、解析与记录的文字会实时缩放。范围 50%–500%，设置会自动保存在本机。</p>
+      <div class="font-preview" aria-hidden="true">
+        <small>字号预览</small>
+        <strong>真理不是背下来的结论，而是在实践中不断检验、不断发展的认识。</strong>
+      </div>
+      <div class="font-controls">
+        <button class="font-step" type="button" data-font-step="-5" aria-label="减小 5%">−</button>
+        <input class="font-range" id="fontRange" type="range" min="50" max="500" step="1" value="100" aria-label="页面字号百分比">
+        <button class="font-step" type="button" data-font-step="5" aria-label="增大 5%">+</button>
+        <output class="font-value" id="fontValue" for="fontRange" aria-live="polite">100%</output>
+      </div>
+      <div class="font-range-scale" aria-hidden="true"><span>50%</span><span>可细调至 1%</span><span>500%</span></div>
+      <div class="font-presets" role="group" aria-label="字号预设">
+        <button type="button" class="font-preset" data-font-size="50">50%</button>
+        <button type="button" class="font-preset" data-font-size="100">100%</button>
+        <button type="button" class="font-preset" data-font-size="150">150%</button>
+        <button type="button" class="font-preset" data-font-size="200">200%</button>
+        <button type="button" class="font-preset" data-font-size="300">300%</button>
+        <button type="button" class="font-preset" data-font-size="500">500%</button>
+      </div>
+      <div class="font-dialog-foot">
+        <button class="btn btn-quiet" type="button" data-font-reset>恢复 100%</button>
+        <span class="font-save-note">顶部导航保持固定大小</span>
+        <button class="btn btn-ink" type="button" data-font-close>完成</button>
+      </div>
+    </div>
+  </dialog>
+
   <input type="file" id="importFile" accept=".json,application/json" hidden>
   <noscript><div style="padding:28px;text-align:center">本练习需要启用 JavaScript。</div></noscript>
 
